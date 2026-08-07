@@ -1,0 +1,74 @@
+services:
+  db:
+    image: postgres:14.1-alpine
+    container_name: postgres
+    restart: always
+    environment:
+      POSTGRES_USER: habit_user
+      POSTGRES_PASSWORD: habit_pass
+      POSTGRES_DB: habit_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - ./data/db:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U habit_user -d habit_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  fastapi:
+    build: ./backend
+    container_name: fastapi
+    command: uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend:/code
+    environment:
+      DATABASE_URL: postgresql+asyncpg://habit_user:habit_pass@db:5432/habit_db
+      JWT_SECRET: change_this_secret_in_production
+      JWT_ALGORITHM: HS256
+      ACCESS_TOKEN_EXPIRE_MINUTES: "30"
+      HABIT_TARGET_DAYS: "21"
+    networks:
+      - backend
+
+  bot:
+    build: ./bot
+    container_name: bot
+    command: python -m bot.main
+    restart: always
+    depends_on:
+      - fastapi
+    environment:
+      TELEGRAM_BOT_TOKEN: "8537106909:AAFiljraWE5UA1kLJZ7Y1bnph-bqtSyY9_M"
+      BOT_API_URL: "http://fastapi:8000"
+      BOT_TOKEN: "8537106909:AAFiljraWE5UA1kLJZ7Y1bnph-bqtSyY9_M"
+    networks:
+      - backend
+
+  scheduler:
+    build: ./scheduler
+    container_name: scheduler
+    command: python -m scheduler.main
+    restart: always
+    depends_on:
+      - db
+      - fastapi
+    environment:
+      BOT_API_URL: "http://fastapi:8000"
+      BOT_TOKEN: "8537106909:AAFiljraWE5UA1kLJZ7Y1bnph-bqtSyY9_M"
+      DB_URL: postgresql+asyncpg://habit_user:habit_pass@db:5432/habit_db
+      REMINDER_TIME: "20:00"
+    networks:
+      - backend
+
+networks:
+  backend:
+    driver: bridge
